@@ -114,11 +114,14 @@ class MainActivity : ComponentActivity() {
                 when (state.screen) {
                     Screen.HOME -> HomeScreen(
                         progress = state.progress,
+                        savedSessions = state.savedSessions,
                         backupCode = vm.exportBackupCode(),
                         backupFeedback = backupFeedback,
-                        onContinueCampaign = vm::startNextUnlockedCampaignLevel,
+                        onContinueCampaign = { vm.startNextUnlockedCampaignLevel(clearExisting = true) },
                         onOpenLevelSelect = vm::navigateToLevelSelect,
-                        onStartEndless = vm::startEndlessMode,
+                        onStartEndless = { vm.startEndlessMode(clearExisting = true) },
+                        onResumeSession = vm::resumeSavedSession,
+                        onDiscardSession = vm::discardSavedSession,
                         onToggleSound = vm::toggleSound,
                         onToggleHaptics = vm::toggleHaptics,
                         onExportFile = { exportLauncher.launch("星糖消消乐_存档.json") },
@@ -129,8 +132,14 @@ class MainActivity : ComponentActivity() {
                     )
                     Screen.LEVEL_SELECT -> LevelSelectScreen(
                         progress = state.progress,
+                        savedCampaignSession = state.savedSessions.campaign,
                         onBack = vm::navigateToHome,
-                        onSelectLevel = vm::startCampaignLevel
+                        onSelectLevel = { levelId, clearExisting ->
+                            vm.startCampaignLevel(levelId, clearExisting = clearExisting)
+                        },
+                        onResumeCampaignSession = {
+                            vm.resumeSavedSession(GameMode.CAMPAIGN)
+                        }
                     )
                     Screen.GAME -> {
                         val activeGame = state.game

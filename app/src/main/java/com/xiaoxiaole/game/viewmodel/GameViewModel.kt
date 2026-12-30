@@ -8,6 +8,8 @@ import com.xiaoxiaole.game.data.BackupDecodeResult
 import com.xiaoxiaole.game.data.PlayerProgress
 import com.xiaoxiaole.game.data.ProgressBackupCodec
 import com.xiaoxiaole.game.data.ProgressRepository
+import com.xiaoxiaole.game.data.SavedGameCodec
+import com.xiaoxiaole.game.data.SavedSessionsState
 import com.xiaoxiaole.game.engine.LevelRepository
 import com.xiaoxiaole.game.engine.Match3Engine
 import com.xiaoxiaole.game.engine.SwapOutcome
@@ -74,6 +76,7 @@ data class ActiveGameState(
 data class AppUiState(
     val screen: Screen = Screen.HOME,
     val progress: PlayerProgress = PlayerProgress(),
+    val savedSessions: SavedSessionsState = SavedSessionsState(),
     val game: ActiveGameState? = null
 )
 
@@ -86,7 +89,8 @@ class GameViewModel(
     private val _uiState = MutableStateFlow(
         AppUiState(
             screen = Screen.HOME,
-            progress = repository.loadProgress()
+            progress = repository.loadProgress(),
+            savedSessions = repository.loadAllSavedSessions()
         )
     )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -110,26 +114,81 @@ class GameViewModel(
         _uiState.update { it.copy(screen = Screen.LEVEL_SELECT, game = null) }
     }
 
-    fun startNextUnlockedCampaignLevel() {
+    fun startNextUnlockedCampaignLevel(clearExisting: Boolean = false) {
         val nextLevelId = _uiState.value.progress.highestUnlockedLevel
-        startCampaignLevel(nextLevelId)
+        startCampaignLevel(nextLevelId, clearExisting = clearExisting)
     }
 
-    fun startCampaignLevel(levelId: Int) {
+    fun startCampaignLevel(levelId: Int, clearExisting: Boolean = false) {
         soundEngine.playClick()
+        if (clearExisting) {
+            val sessions = repository.clearSession(GameMode.CAMPAIGN)
+            _uiState.update { it.copy(savedSessions = sessions) }
+        }
         val config = LevelRepository.getLevel(levelId)
         startGame(GameMode.CAMPAIGN, config)
     }
 
-    fun startEndlessMode() {
+    fun startEndlessMode(clearExisting: Boolean = false) {
         soundEngine.playClick()
+        if (clearExisting) {
+            val sessions = repository.clearSession(GameMode.ENDLESS)
+            _uiState.update { it.copy(savedSessions = sessions) }
+        }
         val config = LevelRepository.endlessConfig(wave = 1)
         startGame(GameMode.ENDLESS, config)
+    }
+
+    fun resumeSavedSession(mode: GameMode) {
+        val session = repository.loadSavedSession(mode)
+            ?: when (mode) {
+                GameMode.CAMPAIGN -> _uiState.value.savedSessions.campaign
+                GameMode.ENDLESS -> _uiState.value.savedSessions.endless
+            }
+            ?: return
+        soundEngine.playClick()
+        cancelGameJobs()
+        val config = when (session.mode) {
+            GameMode.CAMPAIGN -> LevelRepository.getLevel(session.levelId)
+            GameMode.ENDLESS -> LevelRepository.endlessConfig(session.endlessWave)
+        }
+        var board = SavedGameCodec.toBoard(session) { engine.nextTileId() }
+        if (!engine.hasValidMoves(board)) {
+            board = engine.shuffleBoard(board)
+        }
+        val resumed = ActiveGameState(
+            mode = session.mode,
+            levelConfig = config,
+            endlessWave = session.endlessWave,
+            board = board,
+            score = session.score,
+            movesLeft = session.movesLeft,
+            collectedCounts = session.collectedCounts,
+            iceRemaining = board.iceRemaining(),
+            hammersLeft = session.hammersLeft,
+            shufflesLeft = session.shufflesLeft
+        )
+        _uiState.update {
+            it.copy(
+                screen = Screen.GAME,
+                game = resumed
+            )
+        }
+        showTransientToast("已恢复上次残局！")
+        scheduleIdleHint()
+    }
+
+    fun discardSavedSession(mode: GameMode) {
+        soundEngine.playClick()
+        val updated = repository.clearSession(mode)
+        _uiState.update { it.copy(savedSessions = updated) }
     }
 
     fun restartCurrentGame() {
         val current = _uiState.value.game ?: return
         soundEngine.playClick()
+        val sessions = repository.clearSession(current.mode)
+        _uiState.update { it.copy(savedSessions = sessions) }
         if (current.mode == GameMode.ENDLESS) {
             startGame(GameMode.ENDLESS, LevelRepository.endlessConfig(wave = 1))
         } else {
@@ -319,17 +378,17 @@ class GameViewModel(
         }
         soundEngine.playSwap()
         val shuffled = engine.shuffleBoard(g.board)
+        val updatedGame = g.copy(
+            board = shuffled,
+            shufflesLeft = g.shufflesLeft - 1,
+            selectedPos = null,
+            hintPair = null,
+            isHammerMode = false
+        )
         _uiState.update {
-            it.copy(
-                game = g.copy(
-                    board = shuffled,
-                    shufflesLeft = g.shufflesLeft - 1,
-                    selectedPos = null,
-                    hintPair = null,
-                    isHammerMode = false
-                )
-            )
+            it.copy(game = updatedGame)
         }
+        persistSettledSession(updatedGame)
         showTransientToast("棋盘已重排！")
         scheduleIdleHint()
     }
@@ -535,11 +594,13 @@ class GameViewModel(
                     stars = stars,
                     score = finalScore
                 )
+                val updatedSessions = repository.clearSession(GameMode.CAMPAIGN)
                 soundEngine.playWin()
                 _uiState.update { state ->
                     val g = state.game ?: return@update state
                     state.copy(
                         progress = updatedProgress,
+                        savedSessions = updatedSessions,
                         game = g.copy(
                             score = finalScore,
                             moveBonusEarned = moveBonus,
@@ -553,10 +614,12 @@ class GameViewModel(
                 }
                 return
             } else if (settled.movesLeft <= 0) {
+                val updatedSessions = repository.clearSession(GameMode.CAMPAIGN)
                 soundEngine.playLose()
                 _uiState.update { state ->
                     val g = state.game ?: return@update state
                     state.copy(
+                        savedSessions = updatedSessions,
                         game = g.copy(
                             status = GameStatus.LOST,
                             isAnimating = false,
@@ -599,10 +662,12 @@ class GameViewModel(
 
             val afterWave = _uiState.value.game ?: return
             if (afterWave.movesLeft <= 0) {
+                val updatedSessions = repository.clearSession(GameMode.ENDLESS)
                 soundEngine.playLose()
                 _uiState.update { state ->
                     val g = state.game ?: return@update state
                     state.copy(
+                        savedSessions = updatedSessions,
                         game = g.copy(
                             status = GameStatus.LOST,
                             isAnimating = false,
@@ -624,18 +689,42 @@ class GameViewModel(
             readyBoard = engine.shuffleBoard(readyBoard)
         }
 
+        val settledGame = active.copy(
+            board = readyBoard,
+            isAnimating = false,
+            comboBannerText = null,
+            fallMoves = emptyList()
+        )
         _uiState.update { state ->
-            val g = state.game ?: return@update state
-            state.copy(
-                game = g.copy(
-                    board = readyBoard,
-                    isAnimating = false,
-                    comboBannerText = null,
-                    fallMoves = emptyList()
-                )
-            )
+            state.copy(game = settledGame)
         }
+        persistSettledSession(settledGame)
         scheduleIdleHint()
+    }
+
+    private fun persistSettledSession(game: ActiveGameState) {
+        if (game.status != GameStatus.PLAYING || game.movesLeft <= 0) return
+        val hasProgress = game.score > 0 ||
+            game.movesLeft < game.levelConfig.maxMoves ||
+            game.hammersLeft < 2 ||
+            game.shufflesLeft < 2 ||
+            game.endlessWave > 1
+        if (!hasProgress) return
+
+        val session = SavedGameCodec.fromActiveBoard(
+            mode = game.mode,
+            levelId = game.levelConfig.id,
+            endlessWave = game.endlessWave,
+            board = game.board,
+            score = game.score,
+            movesLeft = game.movesLeft,
+            hammersLeft = game.hammersLeft,
+            shufflesLeft = game.shufflesLeft,
+            collectedCounts = game.collectedCounts
+        ) ?: return
+
+        val updatedSessions = repository.saveSession(session)
+        _uiState.update { it.copy(savedSessions = updatedSessions) }
     }
 
     private fun areCampaignObjectivesMet(game: ActiveGameState): Boolean {

@@ -10,12 +10,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -29,9 +31,11 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Star
@@ -41,6 +45,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -67,7 +72,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaoxiaole.game.data.BackupDecodeResult
 import com.xiaoxiaole.game.data.PlayerProgress
+import com.xiaoxiaole.game.data.SavedGameSession
+import com.xiaoxiaole.game.data.SavedSessionsState
 import com.xiaoxiaole.game.engine.LevelRepository
+import com.xiaoxiaole.game.model.GameMode
 import com.xiaoxiaole.game.model.SpecialType
 import com.xiaoxiaole.game.model.Tile
 import com.xiaoxiaole.game.model.TileType
@@ -77,11 +85,14 @@ import com.xiaoxiaole.game.ui.theme.GamePalette
 @Composable
 fun HomeScreen(
     progress: PlayerProgress,
+    savedSessions: SavedSessionsState,
     backupCode: String,
     backupFeedback: Pair<Boolean, String>?,
     onContinueCampaign: () -> Unit,
     onOpenLevelSelect: () -> Unit,
     onStartEndless: () -> Unit,
+    onResumeSession: (GameMode) -> Unit,
+    onDiscardSession: (GameMode) -> Unit,
     onToggleSound: () -> Unit,
     onToggleHaptics: () -> Unit,
     onExportFile: () -> Unit,
@@ -92,6 +103,9 @@ fun HomeScreen(
 ) {
     var showRules by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
+    var pendingDiscardMode by remember { mutableStateOf<GameMode?>(null) }
+    var pendingOverwriteMode by remember { mutableStateOf<GameMode?>(null) }
+    val latestSession = savedSessions.latest
 
     Box(
         modifier = Modifier
@@ -122,13 +136,17 @@ fun HomeScreen(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val minScreenHeight = maxHeight
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = minScreenHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
             // Top badge
             Surface(
                 shape = RoundedCornerShape(50),
@@ -215,11 +233,27 @@ fun HomeScreen(
 
             // Action Buttons
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (latestSession != null) {
+                    ResumeSessionCard(
+                        session = latestSession,
+                        onResume = { onResumeSession(latestSession.mode) },
+                        onDiscard = { pendingDiscardMode = latestSession.mode }
+                    )
+                }
+
                 Button(
-                    onClick = onContinueCampaign,
+                    onClick = {
+                        if (savedSessions.campaign != null) {
+                            pendingOverwriteMode = GameMode.CAMPAIGN
+                        } else {
+                            onContinueCampaign()
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(58.dp),
@@ -260,7 +294,13 @@ fun HomeScreen(
                     }
 
                     OutlinedButton(
-                        onClick = onStartEndless,
+                        onClick = {
+                            if (savedSessions.endless != null) {
+                                pendingOverwriteMode = GameMode.ENDLESS
+                            } else {
+                                onStartEndless()
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .height(52.dp),
@@ -322,10 +362,128 @@ fun HomeScreen(
                 )
             }
         }
+        }
     }
 
     if (showRules) {
         HowToPlayDialog(onDismiss = { showRules = false })
+    }
+
+    pendingDiscardMode?.let { mode ->
+        AlertDialog(
+            onDismissRequest = { pendingDiscardMode = null },
+            containerColor = GamePalette.CardSurface,
+            titleContentColor = Color.White,
+            title = { Text("放弃当前残局？", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
+            text = {
+                Text(
+                    text = if (mode == GameMode.ENDLESS) {
+                        "将清除保存的无尽模式残局进度，已记录的最高分不受影响。"
+                    } else {
+                        "将清除保存的闯关残局进度，已通关星数和解锁关卡不受影响。"
+                    },
+                    color = GamePalette.TextMuted,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDiscardMode = null
+                        onDiscardSession(mode)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GamePalette.Coral,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("确认放弃", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDiscardMode = null }) {
+                    Text("保留", color = GamePalette.TextMuted)
+                }
+            }
+        )
+    }
+
+    pendingOverwriteMode?.let { mode ->
+        val existing = if (mode == GameMode.CAMPAIGN) savedSessions.campaign else savedSessions.endless
+        if (existing != null) {
+            val isCampaign = mode == GameMode.CAMPAIGN
+            AlertDialog(
+                onDismissRequest = { pendingOverwriteMode = null },
+                containerColor = GamePalette.CardSurface,
+                titleContentColor = Color.White,
+                title = {
+                    Text(
+                        text = if (isCampaign) "发现闯关残局" else "发现无尽模式残局",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp
+                    )
+                },
+                text = {
+                    Text(
+                        text = if (isCampaign) {
+                            "第 ${existing.levelId} 关有未完成进度（剩 ${existing.movesLeft} 步 · ${existing.score} 分）。是否继续残局？"
+                        } else {
+                            "无尽模式第 ${existing.endlessWave} 波有未完成进度（剩 ${existing.movesLeft} 步 · ${existing.score} 分）。是否继续残局？"
+                        },
+                        color = GamePalette.TextMuted,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                pendingOverwriteMode = null
+                                onResumeSession(mode)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GamePalette.Mint,
+                                contentColor = Color(0xFF04261B)
+                            )
+                        ) {
+                            Text(
+                                text = if (isCampaign) "继续第 ${existing.levelId} 关残局" else "继续无尽第 ${existing.endlessWave} 波残局",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    pendingOverwriteMode = null
+                                    if (isCampaign) onContinueCampaign() else onStartEndless()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (isCampaign) "开启新局" else "重新开始",
+                                    color = Color.White
+                                )
+                            }
+                            TextButton(
+                                onClick = { pendingOverwriteMode = null },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("取消", color = GamePalette.TextMuted)
+                            }
+                        }
+                    }
+                }
+            )
+        } else {
+            pendingOverwriteMode = null
+        }
     }
 
     if (showBackupDialog) {
@@ -342,6 +500,81 @@ fun HomeScreen(
                 showBackupDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun ResumeSessionCard(
+    session: SavedGameSession,
+    onResume: () -> Unit,
+    onDiscard: () -> Unit
+) {
+    val title = if (session.mode == GameMode.ENDLESS) {
+        "继续残局 · 无尽模式 第 ${session.endlessWave} 波"
+    } else {
+        val levelTitle = LevelRepository.getLevel(session.levelId).title
+        "继续残局 · 第 ${session.levelId} 关（$levelTitle）"
+    }
+    val subtitle = buildString {
+        append("剩 ${session.movesLeft} 步 · ${session.score} 分")
+        if (session.iceRemaining > 0) {
+            append(" · 剩冰 ${session.iceRemaining}")
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(GamePalette.Mint.copy(alpha = 0.16f))
+            .border(1.5.dp, GamePalette.Mint.copy(alpha = 0.85f), RoundedCornerShape(18.dp))
+            .clickable(onClick = onResume)
+            .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(GamePalette.Mint),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.History,
+                contentDescription = null,
+                tint = Color(0xFF04261B),
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = GamePalette.Mint,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+        IconButton(
+            onClick = onDiscard,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "放弃残局",
+                tint = GamePalette.TextMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 

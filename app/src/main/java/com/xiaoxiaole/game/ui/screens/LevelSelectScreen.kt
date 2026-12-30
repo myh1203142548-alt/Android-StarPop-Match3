@@ -26,11 +26,20 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -42,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaoxiaole.game.data.PlayerProgress
+import com.xiaoxiaole.game.data.SavedGameSession
 import com.xiaoxiaole.game.engine.LevelRepository
 import com.xiaoxiaole.game.model.LevelConfig
 import com.xiaoxiaole.game.model.LevelObjective
@@ -50,10 +60,13 @@ import com.xiaoxiaole.game.ui.theme.GamePalette
 @Composable
 fun LevelSelectScreen(
     progress: PlayerProgress,
+    savedCampaignSession: SavedGameSession?,
     onBack: () -> Unit,
-    onSelectLevel: (Int) -> Unit
+    onSelectLevel: (Int, Boolean) -> Unit,
+    onResumeCampaignSession: () -> Unit
 ) {
     val levels = LevelRepository.campaignLevels
+    var pendingResumeLevel by remember { mutableStateOf<LevelConfig?>(null) }
 
     Column(
         modifier = Modifier
@@ -139,15 +152,92 @@ fun LevelSelectScreen(
                 val unlocked = level.id <= progress.highestUnlockedLevel
                 val stars = progress.levelStars[level.id] ?: 0
                 val bestScore = progress.levelBestScores[level.id] ?: 0
+                val savedForThisLevel = savedCampaignSession?.takeIf { it.levelId == level.id }
                 LevelCard(
                     level = level,
                     unlocked = unlocked,
                     stars = stars,
                     bestScore = bestScore,
+                    savedMovesLeft = savedForThisLevel?.movesLeft,
                     isCurrentTarget = level.id == progress.highestUnlockedLevel,
-                    onClick = { if (unlocked) onSelectLevel(level.id) }
+                    onClick = {
+                        if (!unlocked) return@LevelCard
+                        if (savedForThisLevel != null) {
+                            pendingResumeLevel = level
+                        } else {
+                            onSelectLevel(level.id, false)
+                        }
+                    }
                 )
             }
+        }
+    }
+
+    pendingResumeLevel?.let { lvl ->
+        val session = savedCampaignSession
+        if (session != null && session.levelId == lvl.id) {
+            AlertDialog(
+                onDismissRequest = { pendingResumeLevel = null },
+                containerColor = GamePalette.CardSurface,
+                titleContentColor = Color.White,
+                title = {
+                    Text(
+                        text = "发现第 ${lvl.id} 关残局",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp
+                    )
+                },
+                text = {
+                    Text(
+                        text = "上次进行到：剩 ${session.movesLeft} 步 · ${session.score} 分" +
+                            if (session.iceRemaining > 0) " · 剩冰 ${session.iceRemaining}" else "",
+                        color = GamePalette.TextMuted,
+                        fontSize = 14.sp
+                    )
+                },
+                confirmButton = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                pendingResumeLevel = null
+                                onResumeCampaignSession()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GamePalette.Mint,
+                                contentColor = Color(0xFF04261B)
+                            )
+                        ) {
+                            Text("继续残局", fontWeight = FontWeight.Bold)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    pendingResumeLevel = null
+                                    onSelectLevel(lvl.id, true)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("重新挑战", color = Color.White)
+                            }
+                            TextButton(
+                                onClick = { pendingResumeLevel = null },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("取消", color = GamePalette.TextMuted)
+                            }
+                        }
+                    }
+                }
+            )
+        } else {
+            pendingResumeLevel = null
         }
     }
 }
@@ -158,6 +248,7 @@ private fun LevelCard(
     unlocked: Boolean,
     stars: Int,
     bestScore: Int,
+    savedMovesLeft: Int?,
     isCurrentTarget: Boolean,
     onClick: () -> Unit
 ) {
@@ -173,6 +264,7 @@ private fun LevelCard(
     }
 
     val borderColor = when {
+        savedMovesLeft != null -> GamePalette.Mint
         isCurrentTarget -> GamePalette.Gold
         unlocked -> Color(0x44FFFFFF)
         else -> Color(0x22FFFFFF)
@@ -187,7 +279,7 @@ private fun LevelCard(
                 else GamePalette.CardSurface.copy(alpha = 0.65f)
             )
             .border(
-                width = if (isCurrentTarget) 2.dp else 1.dp,
+                width = if (isCurrentTarget || savedMovesLeft != null) 2.dp else 1.dp,
                 color = borderColor,
                 shape = RoundedCornerShape(18.dp)
             )
@@ -246,11 +338,28 @@ private fun LevelCard(
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (bestScore > 0) "最高 $bestScore" else "${level.maxMoves} 步",
-                color = Color(0x99FFFFFF),
-                fontSize = 10.sp
-            )
+            if (savedMovesLeft != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(GamePalette.Mint.copy(alpha = 0.22f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = "残局·剩${savedMovesLeft}步",
+                        color = GamePalette.Mint,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Text(
+                    text = if (bestScore > 0) "最高 $bestScore" else "${level.maxMoves} 步",
+                    color = Color(0x99FFFFFF),
+                    fontSize = 10.sp
+                )
+            }
         } else {
             Icon(
                 imageVector = Icons.Rounded.Lock,

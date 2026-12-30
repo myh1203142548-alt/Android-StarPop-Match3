@@ -555,6 +555,16 @@ private fun PauseDialog(
         title = { Text("游戏暂停", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "进行中的棋局已自动保存，退出后可随时继续残局",
+                    color = GamePalette.Mint,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(GamePalette.Mint.copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                )
                 Button(
                     onClick = onResume,
                     modifier = Modifier.fillMaxWidth(),
@@ -569,11 +579,11 @@ private fun PauseDialog(
                 }
                 if (mode == GameMode.CAMPAIGN) {
                     OutlinedButton(onClick = onLevelSelect, modifier = Modifier.fillMaxWidth()) {
-                        Text("选择关卡", color = Color.White)
+                        Text("保存并选关", color = Color.White)
                     }
                 }
                 TextButton(onClick = onHome, modifier = Modifier.fillMaxWidth()) {
-                    Text("返回主页", color = GamePalette.TextMuted)
+                    Text("保存并返回主页", color = GamePalette.TextMuted)
                 }
             }
         },

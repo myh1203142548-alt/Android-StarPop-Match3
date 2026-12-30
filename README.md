@@ -2,7 +2,7 @@
 
 一款原生 Android 离线单机消消乐应用，使用 Kotlin + Jetpack Compose 构建。无广告、零网络权限，支持闯关模式、无尽模式、特效组合连锁、程序合成音效以及离线存档导出/导入。
 
-**[下载 Android 安装包（APK，约 15.9 MB）](https://github.com/myh1203142548-alt/Android-StarPop-Match3/releases/download/v1.0.0/StarPopMatch3-1.0.0.apk)**
+**[下载 Android 安装包（APK，约 15.8 MB）](https://github.com/myh1203142548-alt/Android-StarPop-Match3/releases/download/v1.1.0/StarPopMatch3-1.1.0.apk)**
 
 支持 Android 7.0 及以上设备，无需联网即可直接安装畅玩。
 
@@ -27,6 +27,13 @@
 ### 本地离线存档备份与恢复
 - **文件备份（防卸载/换机丢失）**：通过 Android 系统文件选择器（SAF）导出/导入 `星糖消消乐_存档.json`，无需申请存储权限
 - **离线存档码**：生成可复制粘贴到备忘录的 `XXLS1-...` 文本存档码（附带 `CRC32` 校验和防截断/损坏校验）
+
+
+### 残局续玩（中途退出不丢进度）
+- **自动保存残局**：闯关与无尽模式每次落子结算或棋盘重排后自动快照当前局面（棋盘、冰块层数、特效糖、剩余步数、道具次数、已收集数量与无尽波次），仅在已有进度时保存；通关或步数耗尽后自动清除，不会残留旧残局
+- **首页续玩提示**：再次打开应用会提示「发现闯关残局」或「发现无尽模式残局」，显示所在关卡与剩余冰块数，可一键继续残局，或放弃并开启新局 / 重新开始（有二次确认）
+- **关卡页残局标记**：关卡选择页为存在残局的关卡显示「残局·剩 N 步」并支持继续残局或重新挑战
+- **存档校验**：残局快照以 `SG1` 格式编码并附带 `CRC32` 校验，数据截断或损坏时会被安全忽略
 
 ## 特效与引擎
 
@@ -54,7 +61,7 @@
 | JDK | 17 |
 | minSdk / targetSdk | 24 (Android 7.0) / 35 (Android 15) |
 
-架构上采用单 Activity + Compose 界面路由，状态集中在 `GameViewModel`，本地进度与离线备份分别由 `ProgressRepository` 与纯 Kotlin 的 `ProgressBackupCodec` 负责。
+架构上采用单 Activity + Compose 界面路由，状态集中在 `GameViewModel`，本地进度、残局快照与离线备份分别由 `ProgressRepository`、`SavedGameCodec`（`SG1` 格式）与纯 Kotlin 的 `ProgressBackupCodec` 负责。
 
 ## 构建
 
@@ -67,11 +74,11 @@
 ./gradlew testDebugUnitTest  # 运行单元测试
 ```
 
-单元测试共 16 项（`Match3EngineTest` 12 项 + `ProgressBackupCodecTest` 4 项），覆盖 15 关与无尽模式初始化、三连/四连/五连/T 型合成、特效组合与连锁引爆、冰块削减、镂空重力下落、死局自动重排，以及 JSON/存档码往返编解码与 CRC32 校验拦截。
+单元测试共 20 项（`Match3EngineTest` 12 项 + `ProgressBackupCodecTest` 4 项 + `SavedGameCodecTest` 4 项），覆盖 15 关与无尽模式初始化、三连/四连/五连/T 型合成、特效组合与连锁引爆、冰块削减、镂空重力下落、死局自动重排、JSON/存档码往返编解码与 CRC32 校验拦截，以及闯关 / 无尽残局快照的往返编解码、非法局面拒绝与篡改校验。
 
 ## 安装
 
-点击 [下载星糖消消乐.apk](https://github.com/myh1203142548-alt/Android-StarPop-Match3/releases/download/v1.0.0/StarPopMatch3-1.0.0.apk)，在 Android 7.0 及以上设备直接安装，下载过程无需登录 GitHub。也可以前往 [v1.0.0 Release 发布页](https://github.com/myh1203142548-alt/Android-StarPop-Match3/releases/tag/v1.0.0) 下载，或通过 ADB 安装：
+点击 [下载星糖消消乐.apk](https://github.com/myh1203142548-alt/Android-StarPop-Match3/releases/download/v1.1.0/StarPopMatch3-1.1.0.apk)，在 Android 7.0 及以上设备直接安装，下载过程无需登录 GitHub。也可以前往 [v1.1.0 Release 发布页](https://github.com/myh1203142548-alt/Android-StarPop-Match3/releases/tag/v1.1.0) 下载，或通过 ADB 安装：
 
 ```bash
 adb install -r 星糖消消乐.apk
@@ -86,7 +93,7 @@ app/src/main/java/com/xiaoxiaole/game/
 ├── MainActivity.kt      应用入口、路由切换与 SAF 文件导出/导入
 ├── model/               棋盘、糖果、关卡目标与动画事件模型
 ├── engine/              Match3Engine 核心引擎与 15 关/无尽配置
-├── data/                SharedPreferences 本地存储与离线存档编解码
+├── data/                SharedPreferences 本地存储、残局快照与离线存档编解码
 ├── audio/               AudioTrack 程序合成离线音效引擎
 ├── viewmodel/           GameViewModel 状态管理与异步连锁流程
 └── ui/                  Compose 主题、Canvas 棋盘绘制与各界面

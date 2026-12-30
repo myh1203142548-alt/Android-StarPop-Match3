@@ -2,6 +2,7 @@ package com.xiaoxiaole.game.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.xiaoxiaole.game.model.GameMode
 
 data class PlayerProgress(
     val highestUnlockedLevel: Int = 1,
@@ -104,5 +105,36 @@ class ProgressRepository(
         }
         editor.commit()
         return loadProgress()
+    }
+
+    private fun sessionKey(mode: GameMode): String = when (mode) {
+        GameMode.CAMPAIGN -> "saved_session_campaign"
+        GameMode.ENDLESS -> "saved_session_endless"
+    }
+
+    fun loadSavedSession(mode: GameMode): SavedGameSession? {
+        val raw = prefs.getString(sessionKey(mode), null) ?: return null
+        val decoded = SavedGameCodec.decode(raw, totalCampaignLevels)
+        if (decoded == null || decoded.mode != mode) {
+            prefs.edit().remove(sessionKey(mode)).apply()
+            return null
+        }
+        return decoded
+    }
+
+    fun loadAllSavedSessions(): SavedSessionsState = SavedSessionsState(
+        campaign = loadSavedSession(GameMode.CAMPAIGN),
+        endless = loadSavedSession(GameMode.ENDLESS)
+    )
+
+    fun saveSession(session: SavedGameSession): SavedSessionsState {
+        val encoded = SavedGameCodec.encode(session)
+        prefs.edit().putString(sessionKey(session.mode), encoded).commit()
+        return loadAllSavedSessions()
+    }
+
+    fun clearSession(mode: GameMode): SavedSessionsState {
+        prefs.edit().remove(sessionKey(mode)).commit()
+        return loadAllSavedSessions()
     }
 }
